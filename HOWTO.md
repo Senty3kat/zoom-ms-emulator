@@ -31,7 +31,6 @@ sh build.sh
 | `c6xboot` | запускает прошивку целиком: экран, кнопки, звук, флеш |
 | `c6xzdl` | запускает один эффект ZDL на звуковом файле, считает нагрузку |
 | `c6xtest` | прогоняет тестовую программу `.out` (для проверки самого эмулятора) |
-| `c6xdoom` | запускает порт Doom на эмуляторе |
 | `c6xdis` | дизассемблер, сверка с `dis6x` |
 | `aisinfo` | показывает, из чего состоит образ AIS |
 
@@ -323,7 +322,7 @@ python -I tools/overclock.py run/cdr/129_main_OS.bin run/oc360/129_main_OS.bin -
 | Ключ | Что делает | Куда пишет |
 |---|---|---|
 | `-cachelog [T1:T2]` | задержки кэша и попадания EDMA в кэшированную строку | `cache_log.txt` |
-| `-cachepen P1:P2:P3:P4` | переопределить штрафы L1D/L2/SDRAM; для CFW 5.38 на 408 МГц — `5:3:385:40` | stderr |
+| `-cachepen P1:P2:P3:P4` | переопределить штрафы L1D/L2/SDRAM; для тестовая прошивка на 408 МГц — `5:3:385:40` | stderr |
 | `-dma` | каждая EDMA-передача: такт, канал, SRC/DST, размер | `dma_log.txt` |
 | `-spi` | каждое слово SPI0: устройство, PC, формат, фактический SCK | `spi_log.txt` |
 | `-flashlog` | реальные записи/стирания SPI flash: такт, `fl_addr`, `fl_cmd`, `fl_writes`, адрес/байт записи или диапазон стирания; позволяет отличить перезапись `FW_META` от stale-чтения bootmini | `flash_log.txt` |
@@ -389,11 +388,11 @@ CFW может читать их оттуда, не трогая SPI1.
   Нет полноценного host-режима USB и полной обработки всех UAC class requests со стороны
   прошивки. Запись во флеш мгновенная, поэтому обновление идёт быстрее, чем на педали
   (6 с против 24).
-- Задержки кэша и SDRAM откалиброваны по железу на CFW 5.38 при 408 МГц
+- Задержки кэша и SDRAM откалиброваны по железу на тестовая прошивка при 408 МГц
   (`-cachepen 5:3:385:40`, L2 и SDRAM в пределах 1–3% от педали). Для других частот
   и прошивок штрафы пересчитывать; смотрите на разницу между вариантами, а не на
   последний процент.
-- Устаревание кэша перед DMA проверено на CFW 5.38: за 8 с и 1,4 млн EDMA-передач
+- Устаревание кэша перед DMA проверено на тестовая прошивка: за 8 с и 1,4 млн EDMA-передач
   счётчик `n_dma_snoop` дал 0 попаданий в кэшированные строки L1D, то есть в текущей
   нагрузке эффект не проявляется. Данные в модели всегда свежие; при появлении CFW
   с EDMA в L2 SRAM счётчик сработает сразу.
@@ -422,6 +421,12 @@ CFW может читать их оттуда, не трогая SPI1.
 | В PowerShell строки `DSP clock`, `CLOCKS`, `CACHE` красные | Это вывод в stderr, а не ошибка. Главный признак успеха — `halted=0` в итоговой сводке. |
 | На железе Windows видит дескрипторы, но наш обработчик EP0 не видит SETUP | Возможно, перечисление уже выполнил родной bootloader до JumpClose. Прошивка должна сделать свежий attach: `POWER.SOFTCONN 0` → задержка → `FADDR=0` → `POWER.SOFTCONN 0x40`. Проверьте `usb.txt`: после повторного attach должны появиться `SETUP` и `configured`. |
 | Повторный attach `POWER 0 → 0x40` заставляет устройство исчезнуть из USBPcap | Пауза между off и on слишком длинная. Сток держит подтяжку выключенной около **0.186 мс** (55 710 циклов при 300 МГц). Пауза 1400 мс воспринимается Windows как удаление устройства. Держите паузу ≈0.2 мс, затем `FADDR=0` и `POWER=0x40`. Для проверки достаточно физически отключить и подключить кабель после загрузки. |
+
+| USB не перечисляется при прямом AIS-запуске | Сравните с `-bootflash` и собранной флешью: прямой старт не наследует состояние USB от загрузчика. Для сценарного полного пути используйте `-usbpath full`, для наследования — `-inheritenum`. |
+| SysEx-ответ разбирается как `program_change` или `note_on` | Все байты внутри SysEx должны быть 7-битными. Значения >=0x80 кодируйте парами: младшие 7 бит и старший бит. |
+| Периодическая телеметрия зависает на железе | Не вызывайте низкоуровневый отправитель из poll/timer-контекста без инициализированной очереди; используйте штатный обработчик ответов прошивки. |
+| DEVCTL показывает одно, а VBUS-сценарий другое | DEVCTL bits 4:3 — последнее записанное значение; эффективный VBUS в полном пути моделируется отдельно. Не смешивайте их при сравнении с железом. |
+| Экран замирает после операций с флеш | Проверьте владельца chip select: `-muxstrict` считает блокировки, `-muxhalt` делает их фатальными. |
 
 Стоковая прошивка между событиями действительно проводит время в idle-путах — это нормально. Нажатие кнопки **после play-экрана** меняет экран; если этого не происходит, сначала проверьте тайминг, а не делайте вывод, что UI не работает.
 
@@ -465,7 +470,6 @@ The programs appear in `build/`:
 | `c6xboot` | runs the whole firmware: LCD, buttons, audio, flash |
 | `c6xzdl` | runs a single ZDL effect on an audio file, measures load |
 | `c6xtest` | runs a test `.out` program (checks the emulator itself) |
-| `c6xdoom` | runs the Doom port on the emulator |
 | `c6xdis` | disassembler, cross-check against `dis6x` |
 | `aisinfo` | shows what an AIS image consists of |
 
@@ -749,7 +753,7 @@ overhead, not useful effect work.
 | Option | What it does | Where it writes |
 |---|---|---|
 | `-cachelog [T1:T2]` | cache stalls and EDMA hits on a cached line | `cache_log.txt` |
-| `-cachepen P1:P2:P3:P4` | override L1D/L2/SDRAM penalties; for CFW 5.38 at 408 MHz — `5:3:385:40` | stderr |
+| `-cachepen P1:P2:P3:P4` | override L1D/L2/SDRAM penalties; for test image at 408 MHz — `5:3:385:40` | stderr |
 | `-dma` | every EDMA transfer: cycle, channel, SRC/DST, size | `dma_log.txt` |
 | `-spi` | every SPI0 word: device, PC, format, actual SCK | `spi_log.txt` |
 | `-flashlog` | real SPI flash program/erase transactions: cycle, `fl_addr`, `fl_cmd`, `fl_writes`, written address/byte or erase range; distinguishes an actual `FW_META` rewrite from stale bootmini reads | `flash_log.txt` |
@@ -816,11 +820,11 @@ can read them there without touching SPI1.
   are supported. A full USB host mode and complete firmware-side handling of
   every UAC class request are not modelled. Flash writes are instant, so updates
   run faster than on the pedal (6 s versus 24).
-- Cache and SDRAM delays are calibrated on hardware with CFW 5.38 at 408 MHz
+- Cache and SDRAM delays are calibrated on hardware with test image at 408 MHz
   (`-cachepen 5:3:385:40`, L2 and SDRAM within 1-3% of the pedal). For other
   frequencies and firmwares the penalties must be recalculated; compare variants
   rather than the last percent.
-- Stale cache before DMA was checked with CFW 5.38: over 8 s and 1.4 million
+- Stale cache before DMA was checked with test image: over 8 s and 1.4 million
   EDMA transfers the `n_dma_snoop` counter found 0 hits in cached L1D lines, so
   the effect does not occur in the current workload. Model data is always fresh;
   a CFW that performs EDMA into L2 SRAM will trigger the counter immediately.
@@ -848,5 +852,11 @@ can read them there without touching SPI1.
 | `DSP clock`, `CLOCKS`, `CACHE` lines are red in PowerShell | This is stderr output, not an error. The main success sign is `halted=0` in the final summary. |
 | Windows sees the descriptors on hardware but our EP0 handler sees no SETUP | The native bootloader may have enumerated the device before JumpClose. Firmware must do a fresh attach: `POWER.SOFTCONN 0` → delay → `FADDR=0` → `POWER.SOFTCONN 0x40`. In `usb.txt`, `SETUP` and `configured` should appear only after that reattach. |
 | A `POWER 0 → 0x40` reattach makes the device disappear from USBPcap | The off-to-on gap is far too long. Stock keeps the pull-up down for only **0.186 ms** (55,710 cycles at 300 MHz). A 1400 ms gap looks like device removal to Windows. Keep the gap near 0.2 ms, then `FADDR=0` and `POWER=0x40`. A physical cable replug after boot is a clean check. |
+
+| USB does not enumerate on a direct AIS run | Compare with `-bootflash` and an assembled flash image: a direct start does not inherit USB state from the bootloader. Use `-usbpath full` for the scripted full path or `-inheritenum` for the inherited scenario. |
+| A SysEx reply is parsed as `program_change` or `note_on` | Every byte inside SysEx must be 7-bit. Encode values >=0x80 as pairs: low 7 bits and the high bit. |
+| Periodic telemetry hangs on hardware | Do not call a low-level sender from poll/timer context without an initialized queue; use the firmware's existing reply path. |
+| DEVCTL shows one value but the VBUS scenario shows another | DEVCTL bits 4:3 are the last written value; the effective VBUS level is separate in the full path model. Do not mix them when comparing with hardware. |
+| The screen freezes after flash operations | Check chip-select ownership: `-muxstrict` counts blocked words, `-muxhalt` makes them fatal. |
 
 A stock firmware does spend time in idle paths between events — that is normal. A button press **after the Play screen** changes the screen; if it does not, check the timing before concluding that the UI is broken.

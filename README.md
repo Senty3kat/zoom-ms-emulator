@@ -200,7 +200,7 @@ SDRAM 16 бит, CL3, 4 банка, страница 256 слов): 72 такт�
 регенерации (2079 тактов) это 133–150 МГц, принято 150 (ключ `-emif`). Чтение регистра
 периферии — 20 тактов, некэшируемое чтение SDRAM — 40.
 
-Эти числа откалиброваны по железу на CFW 5.38 при 408 МГц: подбор `-cachepen 5:3:385:40`
+Эти числа откалиброваны по железу на тестовая прошивка при 408 МГц: подбор `-cachepen 5:3:385:40`
 даёт совпадение L2 и SDRAM с педалью в пределах 1–3% (75/151/12475 тактов на 32 чтения
 для L1-hit/L2-hit/SDRAM). Для других частот ядра и SDRAM штрафы нужно пересчитать.
 Время в эмуляторе «стенное»: такты конвейера плюс простои; таймеры, звук, USB и снимки
@@ -248,7 +248,7 @@ SDRAM 16 бит, CL3, 4 банка, страница 256 слов): 72 такт�
 
 ## Ограничения
 
-- **Задержки памяти откалиброваны под CFW 5.38 на 408 МГц** (`-cachepen 5:3:385:40`,
+- **Задержки памяти откалиброваны под тестовая прошивка на 408 МГц** (`-cachepen 5:3:385:40`,
   L2 и SDRAM в пределах 1–3% от железа). Для других частот и прошивок штрафы
   пересчитывать; смотрите на разницу между вариантами, а не на последний процент.
 - **Устаревание кэша перед DMA** в текущей нагрузке не проявляется: за 8 с и 1,4 млн
@@ -263,9 +263,19 @@ SDRAM 16 бит, CL3, 4 банка, страница 256 слов): 72 такт�
 - Номера событий таймеров и GPIO, кроме проверенных (EDMA = 8, TIMER64P1 = 40,
   GPIO bank 1 = 41, USB0 = 19), взяты по аналогии.
 - Уровни ног GPIO, отданных другой периферии, читаются из `-gpio`/значений по умолчанию,
-  а не из самой периферии. Проверено по CFW 5.38: прошивка читает только ноги 4–7, 24, 25,
+  а не из самой периферии. Проверено по тестовая прошивка: прошивка читает только ноги 4–7, 24, 25,
   27, 35, 37, 59, 64, 78, 90 и 91; все расходящиеся биты относятся к ногам, которые
   она не читает, поэтому на поведение это не влияет.
+
+## Известные баги
+
+- **Прямой AIS-старт не воспроизводит USB-состояние после загрузчика.** Для сценариев, которые рассчитывают на наследование интерфейса, используйте `-bootflash` с собранной флешью или сценарные ключи USB.
+- **DEVCTL — это чтение последнего записанного значения, а не всегда эффективный VBUS.** В полном сценарии эффективный уровень моделируется отдельно; не смешивайте эти значения при сравнении с железом.
+- **Сигнатура SOFTCONN важна.** Пауза 1400 мс выглядит для хоста как удаление устройства; для базового сценария держите паузу около 0.2 мс, затем `FADDR=0` и `POWER=0x40`.
+- **Периодическая отправка SysEx из таймерного контекста может блокировать прошивку.** Отправляйте ответы из контекста, где очередь уже инициализирована; не вызывайте низкоуровневый отправитель повторно без нужного состояния.
+- **Все байты SysEx обязаны быть 7-битными.** Значения >=0x80 просчитываются хостом как channel-сообщения; кодируйте данные парами младших 7 бит и старшего бита.
+- **Точный предел LCD SPI не измерен.** Подтверждено: ~1.36 МГц работает, 68 МГц вызывает зависание; flash SPI 68 МГц работает. Порог `-hwlcdlimit` — диагностический, не hardware-факт.
+- **Chip select после работы с флеш должен быть возвращен.** Если владелец CS остался неверным, экран замирает; `-muxstrict` показывает такие случаи, `-muxhalt` делает их фатальными.
 
 ## Исправленные ошибки таблиц binutils (`opcode/`)
 
@@ -316,9 +326,9 @@ GPIO, SPI0 LCD+флеш, SPI1 АЦП, EDMA3, McASP0, кэш); `zdl.c` — заг
 
 ### Связанные проекты (для справки, не зависимости)
 
-- themanro / ZoomMultistompZDL — эффекты, линкер, редактор патчей;
+- сообщество / ZoomMultistompZDL — эффекты, линкер, редактор патчей;
   дизассемблер `main_os.dis` использовался для сверки дизассемблирования
-- Ziddle (berbasoft.com) — эмулятор эффектов, VST/CLAP адаптеры,
+- другой эмулятор сообщества (berbasoft.com) — эмулятор эффектов, VST/CLAP адаптеры,
   офлайн-рендерер, запись и воспроизведение трассы выполнения
 - Leemuzhko / ZOOM_development — заметки и исследования по педалям Zoom
 - TI simulator — только моделирование CPU C674x, без периферии педали
@@ -554,7 +564,7 @@ frequency is not stored in the image; from the refresh period (2079 cycles)
 it is 133–150 MHz, 150 is assumed (option `-emif`). A peripheral register read
 is 20 cycles, an uncached SDRAM read is 40.
 
-These numbers were calibrated on hardware with CFW 5.38 at 408 MHz:
+These numbers were calibrated on hardware with test image at 408 MHz:
 `-cachepen 5:3:385:40` matches L2 and SDRAM within 1-3% (75 / 151 / 12475 cycles
 per 32 reads for L1-hit / L2-hit / SDRAM). For other core and SDRAM frequencies
 the penalties must be recalculated. Emulator time is "wall" time: pipeline cycles
@@ -603,7 +613,7 @@ The TI SPRUFE8B manual is a Texas Instruments document, not included in the repo
 
 ## Limitations
 
-- **Memory latencies are calibrated for CFW 5.38 at 408 MHz** (`-cachepen 5:3:385:40`,
+- **Memory latencies are calibrated for test image at 408 MHz** (`-cachepen 5:3:385:40`,
   L2 and SDRAM within 1-3% of the hardware). For other frequencies and firmwares
   the penalties must be recalculated; compare variants rather than the last percent.
 - **Stale cache before DMA** does not occur in the current workload: over 8 s and
@@ -618,9 +628,19 @@ The TI SPRUFE8B manual is a Texas Instruments document, not included in the repo
 - Timer and GPIO event numbers, apart from the verified ones (EDMA = 8,
   TIMER64P1 = 40, GPIO bank 1 = 41, USB0 = 19), are by analogy.
 - GPIO pins given to other peripherals are read from `-gpio`/defaults,
-  not from the peripherals themselves. Verified with CFW 5.38: the firmware only
+  not from the peripherals themselves. Verified with test image: the firmware only
   reads pins 4-7, 24, 25, 27, 35, 37, 59, 64, 78, 90 and 91; every differing bit
   belongs to a pin it never reads, so this does not affect behaviour.
+
+## Known bugs
+
+- **A direct AIS start does not reproduce USB state after the bootloader.** For scenarios that rely on an inherited interface, use `-bootflash` with an assembled flash image or the scripted USB options.
+- **DEVCTL is a readback of the last written value, not always the effective VBUS level.** The full-path model keeps the effective level separate; do not mix them when comparing with hardware.
+- **The SOFTCONN signature matters.** A 1400 ms gap looks like device removal to the host; keep the gap near 0.2 ms, then use `FADDR=0` and `POWER=0x40`.
+- **Periodic SysEx sending from timer context can block the firmware.** Send replies from a context where the queue is already initialized; do not re-enter a low-level sender without the required state.
+- **Every byte inside SysEx must be 7-bit.** Values >=0x80 are parsed by the host as channel messages; encode data as pairs of the low 7 bits and the high bit.
+- **The exact LCD SPI limit has not been measured.** Confirmed: ~1.36 MHz works, 68 MHz hangs; flash SPI at 68 MHz works. The `-hwlcdlimit` threshold is diagnostic, not a hardware fact.
+- **Chip select must be restored after flash operations.** A wrong CS owner freezes the display; `-muxstrict` reports such cases and `-muxhalt` makes them fatal.
 
 ## Fixed binutils table errors (`opcode/`)
 
@@ -675,9 +695,9 @@ sources of knowledge and related work.
 
 ### Related projects (for reference, not dependencies)
 
-- themanro / ZoomMultistompZDL — effects, linker, patch editor; the
+- community / ZoomMultistompZDL — effects, linker, patch editor; the
   `main_os.dis` disassembly was used to cross-check decoding
-- Ziddle (berbasoft.com) — effect emulator, VST/CLAP adapters, offline
+- another community emulator (berbasoft.com) — effect emulator, VST/CLAP adapters, offline
   renderer, execution recording and replay
 - Leemuzhko / ZOOM_development — notes and research on Zoom pedals
 - TI simulator — C674x CPU only, without pedal peripherals
