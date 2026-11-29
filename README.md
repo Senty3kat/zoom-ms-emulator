@@ -277,6 +277,13 @@ SDRAM 16 бит, CL3, 4 банка, страница 256 слов): 72 такт�
 - **Точный предел LCD SPI не измерен.** Подтверждено: ~1.36 МГц работает, 68 МГц вызывает зависание; flash SPI 68 МГц работает. Порог `-hwlcdlimit` — диагностический, не hardware-факт.
 - **Chip select после работы с флеш должен быть возвращен.** Если владелец CS остался неверным, экран замирает; `-muxstrict` показывает такие случаи, `-muxhalt` делает их фатальными.
 
+## Частые вопросы
+
+- **Почему в `usb.txt` нет SETUP?** Проверьте, не было ли перечисление выполнено до старта текущего образа; для сценарного сравнения используйте `-inheritenum` или полный путь `-usbpath full`.
+- **Почему SysEx разбирается как `program_change` или `note_on`?** Проверьте 7-битность всех байтов ответа. Старший бит нужно передавать отдельной парой.
+- **Почему прямой запуск не перечисляется, а собранная флешь перечисляется?** Прямой AIS-старт не наследует состояние USB от загрузчика. Сравнивайте через `-bootflash` и `-loadflash`.
+- **Что считать крашем?** `halted=1` или `ERROR` в итоговой сводке. Медленная загрузка и нули в early-снимках сами по себе крашем не являются.
+
 ## Исправленные ошибки таблиц binutils (`opcode/`)
 
 - Компактная `SPKERNEL`: порядок бит поля fstg/fcyc (SPRUFE8B, рис. H-7).
@@ -641,6 +648,13 @@ The TI SPRUFE8B manual is a Texas Instruments document, not included in the repo
 - **Every byte inside SysEx must be 7-bit.** Values >=0x80 are parsed by the host as channel messages; encode data as pairs of the low 7 bits and the high bit.
 - **The exact LCD SPI limit has not been measured.** Confirmed: ~1.36 MHz works, 68 MHz hangs; flash SPI at 68 MHz works. The `-hwlcdlimit` threshold is diagnostic, not a hardware fact.
 - **Chip select must be restored after flash operations.** A wrong CS owner freezes the display; `-muxstrict` reports such cases and `-muxhalt` makes them fatal.
+
+## FAQ
+
+- **Why is there no SETUP in `usb.txt`?** Check whether enumeration happened before the current image started; use `-inheritenum` or the full path `-usbpath full` for a scripted comparison.
+- **Why is SysEx parsed as `program_change` or `note_on`?** Check that every reply byte is 7-bit. The high bit must be sent as a separate pair.
+- **Why does a direct run not enumerate while an assembled flash does?** Direct AIS start does not inherit USB state from the bootloader. Compare with `-bootflash` and `-loadflash`.
+- **What counts as a crash?** `halted=1` or `ERROR` in the final summary. Slow boot and blank early snapshots alone are not a crash.
 
 ## Fixed binutils table errors (`opcode/`)
 
