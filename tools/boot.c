@@ -23,6 +23,10 @@
                          visible disconnect/reinit after JumpClose or the old instance goes stale (Code 43)
      -winhostcppipair    optional with -winhost-inherit: require C0/C1 TX+RX ARM pairs before SETUP
                          (0x000C0019/0x000C401B) and log bus reset -> SETUP delay
+     -winhostorder       deprecated alias of -winhostseq (kept for old scripts)
+     -winhostseq         optional with -winhost-inherit: log the order of CTRLR, INTCLRR, EOIR,
+                         FADDR, CSR0, PSC1, CFGCHIP2, CPPI, SOFTCONN writes at the inherit
+                         boundary and after bus reset; diagnostic only, never fatal
      -usbwav FILE        capture UAC isochronous IN to WAV (implies -usb)
      -usbphy             log USB PHY writes and CFGCHIP2/PSC1 readbacks to usbphy_log.txt
      -readback           print final CFGCHIP2/PSC1/DEVCTL readbacks (use with -usbphy)
@@ -493,6 +497,10 @@ int main(int argc, char **argv)
             if (!s->usb.winhost) { s->usb.winhost = 1; s->usb.winlog = fopen("winhost.txt", "w"); }
             s->usb.winhost = 1;
             s->usb.wh_inherit = 1;
+        } else if (!strcmp(a, "-winhostorder") || !strcmp(a, "-winhostseq")) {
+            if (!s->usb.enabled) usb_init(s);
+            if (!s->usb.winhost) { s->usb.winhost = 1; s->usb.winlog = fopen("winhost.txt", "w"); }
+            s->usb.wh_order_model = 1;
         } else if (!strcmp(a, "-winhostcppipair")) {
             if (!s->usb.enabled) usb_init(s);
             if (!s->usb.winhost) { s->usb.winhost = 1; s->usb.winlog = fopen("winhost.txt", "w"); }

@@ -132,6 +132,10 @@ typedef struct c6x_usb {
     int wh_pair_model;            /* optional -winhostcppipair: require C0/C1 ARM values */
     uint64_t wh_busreset_at;      /* cycle of the last host bus reset */
     uint32_t wh_firstsetup_ms;    /* delay bus reset -> first SETUP, ms */
+    /* optional -winhostorder: ordering of PHY/controller init events */
+    int wh_order_model;
+    uint64_t wh_psc_ready_at, wh_cfgpulse_at, wh_ctrlr_at, wh_cppi_at, wh_softconn_at;
+    uint64_t wh_intclr_at, wh_eoir_at, wh_faddr_at, wh_csr0_at;
     /* UAC1 isochronous IN capture */
     int iso_ep, iso_mps, iso_interval, iso_alt, iso_enabled;
     uint64_t iso_at;

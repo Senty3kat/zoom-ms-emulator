@@ -155,6 +155,7 @@ static uint8_t ep0_prereq_mask(c6x_usb *u)
 
 static void csr0_write(c6x_sys *s, uint16_t v, uint16_t mask)
 {
+    if (s->usb.wh_order_model && !s->usb.wh_csr0_at) s->usb.wh_csr0_at = cpu_now(&s->cpu);
     c6x_usb *u = &s->usb;
     usb_ep *e = &u->ep[0];
     uint16_t w = v & mask;
@@ -316,7 +317,9 @@ static void core_wr(c6x_sys *s, uint32_t c, int size, uint32_t v)
             continue;
         }
         switch (o) {
-        case 0x00: u->faddr = b & 0x7F; ulog(s, "FADDR <- %d", u->faddr); break;
+        case 0x00:
+            if (u->wh_order_model && !u->wh_faddr_at) u->wh_faddr_at = cpu_now(&s->cpu);
+            u->faddr = b & 0x7F; ulog(s, "FADDR <- %d", u->faddr); break;
         case 0x01:
             /* Stock 70CDR 2.10 writes POWER=0x40 at PC C00A2E60 and enumerates
                on the pedal. Use that as the model ground truth: 0x40 attaches. */
@@ -325,6 +328,7 @@ static void core_wr(c6x_sys *s, uint32_t c, int size, uint32_t v)
             }
             /* Measure from the LAST off write, not the first: stock reattach
                writes POWER=0 more than once before POWER=0x40. */
+            if (u->wh_order_model && (b & 0x40) && !u->wh_softconn_at) u->wh_softconn_at = cpu_now(&s->cpu);
             if (!(b & 0x40)) {
                 u->softconn_off_at = cpu_now(&s->cpu);
             } else if (u->softconn_off_at) {
@@ -473,6 +477,7 @@ void usb_write(c6x_sys *s, uint32_t addr, int size, uint32_t val)
         case 0x04:
             u->ctrlr = val & ~1u;   /* CTRLR reset bit is self-clearing */
             if (val & 1) {
+                if (u->wh_order_model && !u->wh_ctrlr_at) u->wh_ctrlr_at = cpu_now(&s->cpu);
                 u->ctrlr_resets++;
                 if (u->winhost) u->wh_ctrlr_resets++;
                 ulog(s, "CTRLR software reset (bit0 self-cleared)");
@@ -483,6 +488,7 @@ void usb_write(c6x_sys *s, uint32_t addr, int size, uint32_t val)
         case 0x10: u->mode = val; break;
         case 0x24: u->intsrc |= val; break;
         case 0x28:                                    /* INTCLRR: clear pending wrapper IRQs */
+            if (u->wh_order_model && !u->wh_intclr_at) u->wh_intclr_at = cpu_now(&s->cpu);
             u->intsrc &= ~val;
             u->wrap_irqclear_seen = 1;
             break;
@@ -492,7 +498,9 @@ void usb_write(c6x_sys *s, uint32_t addr, int size, uint32_t val)
             if (val & 0x1Fu) u->wrap_irqmask_seen = 1;
             break;
         case 0x34: u->intmsk &= ~val; break;
-        case 0x3C: irq_eval(s, 1); return;                  /* EOIR: re-raise if still pending */
+        case 0x3C:                                    /* EOIR */
+            if (u->wh_order_model && !u->wh_eoir_at) u->wh_eoir_at = cpu_now(&s->cpu);
+            irq_eval(s, 1); return;
         default: break;
         }
         irq_eval(s, 0);
@@ -500,6 +508,7 @@ void usb_write(c6x_sys *s, uint32_t addr, int size, uint32_t val)
         u->dma[(off - 0x1000) >> 2] = val;
         if (off >= 0x1800 && off < 0x1880 && (off & 0x1F) <= 0x08 && (val & 0x80000000u)) {
             int rx = (off & 8) != 0;
+            if (u->wh_order_model && !u->wh_cppi_at) u->wh_cppi_at = cpu_now(&s->cpu);
             if (u->winhost) u->wh_cppi_en++;
             if (u->wh_inherit && u->wh_bus_reset_seen) u->wh_cppi_after_reset++;
             /* Count a complete ARM pair: TX with 0x...0019/0018 and RX with
@@ -809,6 +818,17 @@ static void winhost_enum(c6x_sys *s)
            reaches the boundary with CTRLR>=1 and CPPI>=8 channels enabled and
            is enumerated; SANDBOX winhost.exe has CTRLR=1 but CPPI=0 and still
            gives Code 43 on the real pedal. */
+        if (u->wh_order_model) {
+            /* Diagnostic only - never fatal. Log the observed order so a real
+               hardware/MMIO trace can be compared without guessing a rule. */
+            whlog(s, "seq: CTRLR=%llu INTCLRR=%llu EOIR=%llu FADDR=%llu CSR0=%llu "
+                  "PSC=%llu CFGCHIP2=%llu CPPI=%llu SOFTCONN=%llu",
+                  (unsigned long long)u->wh_ctrlr_at, (unsigned long long)u->wh_intclr_at,
+                  (unsigned long long)u->wh_eoir_at, (unsigned long long)u->wh_faddr_at,
+                  (unsigned long long)u->wh_csr0_at, (unsigned long long)u->wh_psc_ready_at,
+                  (unsigned long long)u->wh_cfgpulse_at, (unsigned long long)u->wh_cppi_at,
+                  (unsigned long long)u->wh_softconn_at);
+        }
         if (u->wh_ctrlr_resets == 0 || u->wh_cppi_en < 8) {
             const char *why = (u->wh_ctrlr_resets == 0 && u->wh_cppi_en == 0) ?
                 "no CTRLR reset / CPPI re-init" :
