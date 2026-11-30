@@ -60,7 +60,7 @@ build/c6xboot.exe run/cfw/129_main_OS.bin -s 6 -q -sysex 5000:F07E000601F7
 `-midifile ФАЙЛ`, `-saveflash ФАЙЛ`. `-usbwav` пишет захваченный изохронный поток UAC в WAV 44,1 кГц / 16 бит / стерео. Отладка: `-t ТАКТ [-tl N]` — трасса команд и
 записей регистров (`trace.txt`); `-p АДРЕС` — зонд (A4/B4/A6/B6/B3 при входе в
 пакет, `probe.txt`) и останов на этом адресе; `-b АДРЕС` — останов; `-m` — журнал записей MMIO; `-w LO HI` —
-чтения MMIO; `-ww LO HI ТАКТ` — записи в RAM с PC (`ww.txt`); `-dump АДРЕС ДЛИНА`.
+чтения MMIO; `-ww LO HI ТАКТ` — записи в RAM с PC (`ww.txt`); `-textwatch СТРОКА [LO:HI]` — ловит появление ASCII-строки в записях RAM (`textwatch.txt`, по умолчанию выключен); `-dump АДРЕС ДЛИНА`.
 Склейка нескольких PNG: `tools/montage.py`.
 
 ### Диагностические ключи
@@ -420,7 +420,7 @@ IRQ residue without `DINT`, boot-ROM residue; `-no-hwclose` disables it), `-romr
 (UAC isochronous IN capture), `-saveflash FILE`. Debug: `-t CYCLE [-tl N]`
 (instruction and register-write trace, `trace.txt`); `-p ADDR` (probe:
 A4/B4/A6/B6/B3 on packet entry, `probe.txt`, and stop at that address); `-b ADDR` (stop); `-m` (MMIO write
-log); `-w LO HI` (MMIO reads); `-ww LO HI CYCLE` (RAM writes with PC, `ww.txt`);
+log); `-w LO HI` (MMIO reads); `-ww LO HI CYCLE` (RAM writes with PC, `ww.txt`); `-textwatch STR [LO:HI]` (ASCII pattern in RAM writes, `textwatch.txt`, off by default);
 `-dump ADDR LEN`. To join several PNGs: `tools/montage.py`.
 
 ### Diagnostic options
@@ -449,6 +449,7 @@ build/c6xboot.exe path/to/firmware/129_main_OS.bin -s 3 -q -flashfast \
 | `-audioload` | stdout | non-idle cycle share inside the L2 audio dispatcher, split by audio function address |
 | `-call ADDR` | `call_log.txt` | every entry into a function: cycle, PC, return, A4/B4; does not stop |
 | `-watch ADDR:VALUE` | stdout | wait until a 32-bit word equals VALUE, then continue |
+| `-textwatch STR [LO:HI]` | `textwatch.txt` | ASCII pattern in RAM writes: cycle, PC, address, byte; default range `11800000:C0800000`; optional A/B diagnostic |
 | `-mmiohist` | stdout | top MMIO addresses from `mmio.txt` (needs `-m`) |
 | `-loadflash FILE` | stderr | load a saved 4 MB flash image |
 | `-spi1fast` | — | old SPI1 model without word delay; bit-exact with the old emulator output |

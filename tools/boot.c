@@ -66,6 +66,8 @@
                          with time, PC, raw value (adc_trace.log)
      -m                  log MMIO writes (mmio.txt)    -w LO HI  log MMIO reads in range
      -ww LO HI CYC       log RAM writes in range from cycle CYC (ww.txt)
+     -textwatch STR [LO:HI]  log when ASCII STR appears in RAM writes (textwatch.txt)
+                          default range 11800000:C0800000; optional A/B diagnostic
      -p ADDR             probe: print A4/B4/A6/B6/B3 at packet ADDR (probe.txt)
      -b ADDR             stop at packet ADDR
      -dump ADDR LEN      hex dump at the end
@@ -101,6 +103,9 @@ static uint32_t brks[16];
 static int nbrks;
 static FILE *probef, *wwf;
 static uint64_t ww_from;
+static FILE *textwatchf;                    /* -textwatch */
+static uint8_t g_twpat[64]; static int g_twpat_len;
+static uint8_t g_twbuf[64]; static int g_twbuf_n;
 static int g_cachepen[4] = { -1, -1, -1, -1 };  /* -cachepen overrides: 1D->2SRAM, 1D->2C, L2 fill, uncached */
 static FILE *callf;                       /* -call */
 static FILE *bootlogf;                    /* -bootlog */
@@ -132,6 +137,39 @@ static void on_ww(c6x_sys *s, uint32_t addr, int size, uint32_t val)
 {
     if (cpu_now(&s->cpu) < ww_from) return;
     fprintf(wwf, "%10llu pc=%08X W%d %08X = %08X\n", (unsigned long long)cpu_now(&s->cpu), s->cpu.cr[CR_PCE1], size, addr, val);
+}
+
+/* -textwatch: detect an ASCII byte pattern appearing in RAM writes.
+   Only enabled by the flag; default behavior untouched.  Keeps a rolling
+   window of the last 64 bytes written in the watched range and reports the
+   PC/cycle/address of the write that completed the pattern. */
+static void on_textwatch(c6x_sys *s, uint32_t addr, int size, uint32_t val)
+{
+    if (wwf && cpu_now(&s->cpu) >= ww_from)
+        fprintf(wwf, "%10llu pc=%08X W%d %08X = %08X\n",
+                (unsigned long long)cpu_now(&s->cpu), s->cpu.cr[CR_PCE1], size, addr, val);
+    for (int b = 0; b < size && b < 4; b++) {
+        uint8_t c = (uint8_t)(val >> (8 * b));
+        /* shift rolling window left by one byte */
+        if (g_twbuf_n >= (int)sizeof g_twbuf) {
+            memmove(g_twbuf, g_twbuf + 1, sizeof g_twbuf - 1);
+            g_twbuf_n = (int)sizeof g_twbuf - 1;
+        }
+        g_twbuf[g_twbuf_n++] = c;
+        if (g_twbuf_n >= g_twpat_len && g_twpat_len > 0) {
+            int ok = 1;
+            for (int k = 0; k < g_twpat_len; k++)
+                if (g_twbuf[g_twbuf_n - g_twpat_len + k] != g_twpat[k]) { ok = 0; break; }
+            if (ok) {
+                fprintf(textwatchf,
+                        "%10llu pc=%08X TEXT '%s' addr=%08X byte=%02X\n",
+                        (unsigned long long)cpu_now(&s->cpu), s->cpu.cr[CR_PCE1],
+                        (const char *)g_twpat, (uint32_t)(addr - (g_twpat_len - 1 - b)), c);
+                /* avoid flooding: drop the window after a hit */
+                g_twbuf_n = 0;
+            }
+        }
+    }
 }
 
 static void on_bp(c6x_cpu *c, uint32_t addr)
@@ -387,8 +425,25 @@ int main(int argc, char **argv)
             s->mem.wwatch_lo = (uint32_t)strtoul(argv[++i], NULL, 16);
             s->mem.wwatch_hi = (uint32_t)strtoul(argv[++i], NULL, 16);
             ww_from = strtoull(argv[++i], NULL, 0);
-            s->mem.on_wwatch = on_ww;
+            if (!textwatchf) s->mem.on_wwatch = on_ww;
             wwf = fopen("ww.txt", "w");
+        } else if (!strcmp(a, "-textwatch") && i + 1 < argc) {
+            const char *pat = argv[++i];
+            g_twpat_len = (int)strlen(pat);
+            if (g_twpat_len < 1 || g_twpat_len > (int)sizeof g_twpat) {
+                fprintf(stderr, "-textwatch: pattern length must be 1..64\n"); return 1;
+            }
+            memcpy(g_twpat, pat, g_twpat_len);
+            s->mem.wwatch_lo = 0x11800000u; s->mem.wwatch_hi = 0xC0800000u;
+            if (i + 1 < argc && strchr(argv[i + 1], ':')) {
+                unsigned lo, hi;
+                if (sscanf(argv[++i], "%x:%x", &lo, &hi) == 2) {
+                    s->mem.wwatch_lo = lo; s->mem.wwatch_hi = hi;
+                }
+            }
+            s->mem.on_wwatch = on_textwatch;
+            textwatchf = fopen("textwatch.txt", "w");
+            if (!textwatchf) { perror("textwatch.txt"); return 1; }
         } else if (!strcmp(a, "-b") && i + 1 < argc) {
             brks[nbrks++] = s->cpu.bp[s->cpu.nbp++] = (uint32_t)strtoul(argv[++i], NULL, 16);
         } else if (!strcmp(a, "-p") && i + 1 < argc) {
@@ -917,6 +972,7 @@ int main(int argc, char **argv)
     if (s->cpu.regrecordf) fclose(s->cpu.regrecordf);
     if (s->cpu.regreplayf) fclose(s->cpu.regreplayf);
     if (wwf) fclose(wwf);
+    if (textwatchf) fclose(textwatchf);
     if (probef) fclose(probef);
     if (s->cpu.cache && s->cpu.cache->logf) fclose(s->cpu.cache->logf);
     if (c->tracef) fclose(c->tracef);
