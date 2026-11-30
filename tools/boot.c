@@ -19,6 +19,8 @@
      -winhost            optional: Windows-style host enumeration sequence with retry policy (winhost.txt);
                          implies -usb; default host script unchanged
      -winhostfail STEP   diagnostic: force failure at a Windows enumeration step (see winhost.txt)
+     -winhost-inherit    optional with -winhost: host already enumerated by bootloader; firmware must do a
+                         visible disconnect/reinit after JumpClose or the old instance goes stale (Code 43)
      -usbwav FILE        capture UAC isochronous IN to WAV (implies -usb)
      -usbphy             log USB PHY writes and CFGCHIP2/PSC1 readbacks to usbphy_log.txt
      -readback           print final CFGCHIP2/PSC1/DEVCTL readbacks (use with -usbphy)
@@ -484,6 +486,11 @@ int main(int argc, char **argv)
             s->usb.wh_deadline = 0;
             s->usb.winlog = fopen("winhost.txt", "w");
             if (!s->usb.winlog) { perror("winhost.txt"); return 1; }
+        } else if (!strcmp(a, "-winhost-inherit")) {
+            if (!s->usb.enabled) usb_init(s);
+            if (!s->usb.winhost) { s->usb.winhost = 1; s->usb.winlog = fopen("winhost.txt", "w"); }
+            s->usb.winhost = 1;
+            s->usb.wh_inherit = 1;
         } else if (!strcmp(a, "-winhostfail") && i + 1 < argc) {
             if (!s->usb.enabled) usb_init(s);
             if (!s->usb.winhost) { s->usb.winhost = 1; s->usb.winlog = fopen("winhost.txt", "w"); }

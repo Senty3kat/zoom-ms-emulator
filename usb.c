@@ -474,6 +474,7 @@ void usb_write(c6x_sys *s, uint32_t addr, int size, uint32_t val)
             u->ctrlr = val & ~1u;   /* CTRLR reset bit is self-clearing */
             if (val & 1) {
                 u->ctrlr_resets++;
+                if (u->winhost) u->wh_ctrlr_resets++;
                 ulog(s, "CTRLR software reset (bit0 self-cleared)");
                 ep_reset(u);
                 u->intsrc = 0; u->intrtx = u->intrrx = 0; u->intrusb = 0;
@@ -497,8 +498,10 @@ void usb_write(c6x_sys *s, uint32_t addr, int size, uint32_t val)
         irq_eval(s, 0);
     } else if (off < 0x2000) {
         u->dma[(off - 0x1000) >> 2] = val;
-        if (off >= 0x1800 && off < 0x1880 && (off & 0x1F) <= 0x08 && (val & 0x80000000u))
+        if (off >= 0x1800 && off < 0x1880 && (off & 0x1F) <= 0x08 && (val & 0x80000000u)) {
+            if (u->winhost) u->wh_cppi_en++;
             ulog(s, "CPPI %s channel %d enabled: %08X", (off & 8) ? "Rx" : "Tx", (int)((off - 0x1800) >> 5), val);
+        }
     } else if (off >= 0x6000 && off < 0x6000 + 16 * USB_NQ) {
         if ((off & 15) == 0xC) q_push(s, (int)((off - 0x6000) >> 4), val);
     }
@@ -776,6 +779,27 @@ static void winhost_enum(c6x_sys *s)
     uint8_t req[8];
 
     if (u->state == H_RUN) return;
+    if (u->wh_inherit && !u->wh_jumpclose_seen && u->state == H_ENUM) {
+        /* Bootloader already enumerated the device before JumpClose. The new
+           firmware must visibly re-initialise the controller (CTRLR reset and
+           CPPI channel setup) before SOFTCONN, otherwise Windows keeps the old
+           host instance and sends no Bus Reset/SETUP. */
+        u->wh_jumpclose_seen = 1;
+        u->wh_jumpclose = now;
+        whlog(s, "inherit boundary at %.3f ms: CTRLR=%u CPPI=%u gaps=%u FADDR=%02X",
+              (double)now * 1000.0 / (double)s->cpu_hz, u->wh_ctrlr_resets, u->wh_cppi_en,
+              u->reattach_gaps_seen, u->faddr);
+        if (u->wh_ctrlr_resets == 0 && u->wh_cppi_en == 0) {
+            u->wh_stale = 1;
+            u->configured = 0;
+            u->state = H_RUN;
+            snprintf(u->wh_verdict, sizeof u->wh_verdict,
+                     "Code 43: inherited instance stale, no new attach (no CTRLR reset / CPPI re-init)");
+            whlog(s, "%s", u->wh_verdict);
+            fprintf(stderr, "WINHOST: %s\n", u->wh_verdict);
+            return;
+        }
+    }
     if (now < u->wh_deadline) return;
     if (u->wh_fail_step && u->wh_step == u->wh_fail_step && !u->wh_wait_ctl) {
         whlog(s, "step %d forced failure (diagnostic -winhostfail)", u->wh_step);
@@ -1388,6 +1412,9 @@ void usb_report(c6x_sys *s, FILE *f)
     if (u->winhost) {
         fprintf(f, "USB Windows-host model: on, step %d (%s), resets %u, retries %u, fails %u, verdict '%s'\n",
                 u->wh_step, u->wh_step_name, u->wh_resets, u->wh_retries, u->wh_fails, u->wh_verdict);
+        if (u->wh_inherit)
+            fprintf(f, "  inherit: boundary=%d stale=%d CTRLR=%u CPPI=%u gaps=%u\n",
+                    u->wh_jumpclose_seen, u->wh_stale, u->wh_ctrlr_resets, u->wh_cppi_en, u->reattach_gaps_seen);
         fprintf(f, "  log: winhost.txt (model of published Windows 7 hub enumeration, not usbhub.sys)\n");
     }
     if (u->suspend_model)

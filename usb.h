@@ -119,6 +119,12 @@ typedef struct c6x_usb {
     int wh_wait_ctl;              /* current step is waiting on host_ctl_step */
     int wh_ok;                    /* result of the finished control transfer */
     int wh_fail_step;             /* diagnostic: force failure at this Windows step */
+    int wh_inherit;               /* optional -winhost-inherit: bootloader already enumerated */
+    uint64_t wh_jumpclose;        /* cycle of AIS JumpClose (host instance boundary) */
+    int wh_jumpclose_seen;
+    int wh_stale;                 /* firmware touched FADDR/EP0 after JumpClose without host disconnect */
+    uint32_t wh_ctrlr_resets;     /* CTRLR software resets seen before the first SOFTCONN */
+    uint32_t wh_cppi_en;          /* CPPI channels enabled before the first SOFTCONN */
     /* UAC1 isochronous IN capture */
     int iso_ep, iso_mps, iso_interval, iso_alt, iso_enabled;
     uint64_t iso_at;
