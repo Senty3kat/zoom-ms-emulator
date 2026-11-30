@@ -789,12 +789,22 @@ static void winhost_enum(c6x_sys *s)
         whlog(s, "inherit boundary at %.3f ms: CTRLR=%u CPPI=%u gaps=%u FADDR=%02X",
               (double)now * 1000.0 / (double)s->cpu_hz, u->wh_ctrlr_resets, u->wh_cppi_en,
               u->reattach_gaps_seen, u->faddr);
-        if (u->wh_ctrlr_resets == 0 && u->wh_cppi_en == 0) {
+        /* Both events are required. Windows treats the bootloader's EP0/DMA
+           instance as stale only when the new firmware visibly re-initialises
+           the controller AND re-arms its DMA datapath. Evidence: release DU
+           reaches the boundary with CTRLR>=1 and CPPI>=8 channels enabled and
+           is enumerated; SANDBOX winhost.exe has CTRLR=1 but CPPI=0 and still
+           gives Code 43 on the real pedal. */
+        if (u->wh_ctrlr_resets == 0 || u->wh_cppi_en < 8) {
+            const char *why = (u->wh_ctrlr_resets == 0 && u->wh_cppi_en == 0) ?
+                "no CTRLR reset / CPPI re-init" :
+                (u->wh_ctrlr_resets == 0) ? "no CTRLR reset before SOFTCONN" :
+                                            "no CPPI re-init before SOFTCONN (CTRLR alone is not enough)";
             u->wh_stale = 1;
             u->configured = 0;
             u->state = H_RUN;
             snprintf(u->wh_verdict, sizeof u->wh_verdict,
-                     "Code 43: inherited instance stale, no new attach (no CTRLR reset / CPPI re-init)");
+                     "Code 43: inherited instance stale, no new attach (%s)", why);
             whlog(s, "%s", u->wh_verdict);
             fprintf(stderr, "WINHOST: %s\n", u->wh_verdict);
             return;
