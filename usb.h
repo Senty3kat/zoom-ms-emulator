@@ -127,6 +127,11 @@ typedef struct c6x_usb {
     uint32_t wh_cppi_en;          /* CPPI channels enabled before the first SOFTCONN */
     uint32_t wh_cppi_after_reset; /* CPPI channels re-armed after the bus reset */
     int wh_bus_reset_seen;        /* host sent a bus reset in this inherit run */
+    uint32_t wh_arm_tx, wh_arm_rx;/* TX/RX CPPI ARM writes observed (C0/C1 pairs) */
+    uint32_t wh_arm_pairs;        /* complete TX+RX ARM pairs counted */
+    int wh_pair_model;            /* optional -winhostcppipair: require C0/C1 ARM values */
+    uint64_t wh_busreset_at;      /* cycle of the last host bus reset */
+    uint32_t wh_firstsetup_ms;    /* delay bus reset -> first SETUP, ms */
     /* UAC1 isochronous IN capture */
     int iso_ep, iso_mps, iso_interval, iso_alt, iso_enabled;
     uint64_t iso_at;

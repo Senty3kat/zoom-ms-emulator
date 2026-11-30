@@ -499,9 +499,22 @@ void usb_write(c6x_sys *s, uint32_t addr, int size, uint32_t val)
     } else if (off < 0x2000) {
         u->dma[(off - 0x1000) >> 2] = val;
         if (off >= 0x1800 && off < 0x1880 && (off & 0x1F) <= 0x08 && (val & 0x80000000u)) {
+            int rx = (off & 8) != 0;
             if (u->winhost) u->wh_cppi_en++;
             if (u->wh_inherit && u->wh_bus_reset_seen) u->wh_cppi_after_reset++;
-            ulog(s, "CPPI %s channel %d enabled: %08X", (off & 8) ? "Rx" : "Tx", (int)((off - 0x1800) >> 5), val);
+            /* Count a complete ARM pair: TX with 0x...0019/0018 and RX with
+               0x...401B/401A. DU writes high words with bit 0x40000000 set
+               (C0000019 / C100401B); SANDBOX rearm writes only 80000018 /
+               8100401A. The optional -winhostcppipair mode distinguishes them. */
+            if (u->wh_pair_model && u->wh_inherit) {
+                if (!rx && (val & 0xFFFFu) == 0x0019u) u->wh_arm_tx++;
+                if ( rx && (val & 0xFFFFu) == 0x401Bu) u->wh_arm_rx++;
+                if (u->wh_arm_tx && u->wh_arm_rx) {
+                    u->wh_arm_pairs++;
+                    u->wh_arm_tx = u->wh_arm_rx = 0;
+                }
+            }
+            ulog(s, "CPPI %s channel %d enabled: %08X", rx ? "Rx" : "Tx", (int)((off - 0x1800) >> 5), val);
         }
     } else if (off >= 0x6000 && off < 0x6000 + 16 * USB_NQ) {
         if ((off & 15) == 0xC) q_push(s, (int)((off - 0x6000) >> 4), val);
@@ -829,7 +842,7 @@ static void winhost_enum(c6x_sys *s)
         strncpy(u->wh_step_name, "first port reset", sizeof u->wh_step_name - 1);
         whlog(s, "step 1 first port reset (5 s timeout, 10 ms recovery)");
         u->faddr = 0; ep_reset(u); core_usb_int(s, 2); u->wh_resets++; u->wh_setups++;
-        if (u->wh_inherit) u->wh_bus_reset_seen = 1;
+        if (u->wh_inherit) { u->wh_bus_reset_seen = 1; u->wh_busreset_at = now; }
         u->wh_deadline = now + us(s, 10000);
         u->wh_step = 2;
         return;
@@ -840,6 +853,14 @@ static void winhost_enum(c6x_sys *s)
                 wh_fail(s, "no CPPI re-arm after bus reset");
                 return;
             }
+            if (u->wh_pair_model && u->wh_inherit && u->wh_arm_pairs < 1) {
+                whlog(s, "inherit: no C0/C1 TX+RX ARM pair before SETUP -> Code 43");
+                wh_fail(s, "no CPPI ARM pair (C0000019/C100401B) before SETUP");
+                return;
+            }
+            if (!u->wh_firstsetup_ms && u->wh_busreset_at)
+                u->wh_firstsetup_ms = (uint32_t)((now - u->wh_busreset_at) * 1000u / (uint32_t)s->cpu_hz);
+            whlog(s, "first SETUP after bus reset: %u ms, ARM pairs %u", u->wh_firstsetup_ms, u->wh_arm_pairs);
             wh_start_ctl(s, get_dev64, "GET_DESCRIPTOR device (first 64)"); return;
         }
         if (!wh_ctl_done(s)) return;
@@ -1432,9 +1453,11 @@ void usb_report(c6x_sys *s, FILE *f)
         fprintf(f, "USB Windows-host model: on, step %d (%s), resets %u, retries %u, fails %u, verdict '%s'\n",
                 u->wh_step, u->wh_step_name, u->wh_resets, u->wh_retries, u->wh_fails, u->wh_verdict);
         if (u->wh_inherit)
-            fprintf(f, "  inherit: boundary=%d stale=%d CTRLR=%u CPPI=%u gaps=%u, after-reset CPPI=%u\n",
+            fprintf(f, "  inherit: boundary=%d stale=%d CTRLR=%u CPPI=%u gaps=%u, after-reset CPPI=%u, "
+                    "ARM pairs=%u (C0/C1=%d), reset->SETUP %u ms\n",
                     u->wh_jumpclose_seen, u->wh_stale, u->wh_ctrlr_resets, u->wh_cppi_en,
-                    u->reattach_gaps_seen, u->wh_cppi_after_reset);
+                    u->reattach_gaps_seen, u->wh_cppi_after_reset, u->wh_arm_pairs,
+                    u->wh_pair_model, u->wh_firstsetup_ms);
         fprintf(f, "  log: winhost.txt (model of published Windows 7 hub enumeration, not usbhub.sys)\n");
     }
     if (u->suspend_model)
