@@ -125,6 +125,8 @@ typedef struct c6x_usb {
     int wh_stale;                 /* firmware touched FADDR/EP0 after JumpClose without host disconnect */
     uint32_t wh_ctrlr_resets;     /* CTRLR software resets seen before the first SOFTCONN */
     uint32_t wh_cppi_en;          /* CPPI channels enabled before the first SOFTCONN */
+    uint32_t wh_cppi_after_reset; /* CPPI channels re-armed after the bus reset */
+    int wh_bus_reset_seen;        /* host sent a bus reset in this inherit run */
     /* UAC1 isochronous IN capture */
     int iso_ep, iso_mps, iso_interval, iso_alt, iso_enabled;
     uint64_t iso_at;

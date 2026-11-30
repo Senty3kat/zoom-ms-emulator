@@ -500,6 +500,7 @@ void usb_write(c6x_sys *s, uint32_t addr, int size, uint32_t val)
         u->dma[(off - 0x1000) >> 2] = val;
         if (off >= 0x1800 && off < 0x1880 && (off & 0x1F) <= 0x08 && (val & 0x80000000u)) {
             if (u->winhost) u->wh_cppi_en++;
+            if (u->wh_inherit && u->wh_bus_reset_seen) u->wh_cppi_after_reset++;
             ulog(s, "CPPI %s channel %d enabled: %08X", (off & 8) ? "Rx" : "Tx", (int)((off - 0x1800) >> 5), val);
         }
     } else if (off >= 0x6000 && off < 0x6000 + 16 * USB_NQ) {
@@ -786,7 +787,7 @@ static void winhost_enum(c6x_sys *s)
            host instance and sends no Bus Reset/SETUP. */
         u->wh_jumpclose_seen = 1;
         u->wh_jumpclose = now;
-        whlog(s, "inherit boundary at %.3f ms: CTRLR=%u CPPI=%u gaps=%u FADDR=%02X",
+        whlog(s, "inherit boundary at %.3f ms: CTRLR=%u CPPI=%u gaps=%u FADDR=%02X (re-arm seen later)",
               (double)now * 1000.0 / (double)s->cpu_hz, u->wh_ctrlr_resets, u->wh_cppi_en,
               u->reattach_gaps_seen, u->faddr);
         /* Both events are required. Windows treats the bootloader's EP0/DMA
@@ -828,11 +829,19 @@ static void winhost_enum(c6x_sys *s)
         strncpy(u->wh_step_name, "first port reset", sizeof u->wh_step_name - 1);
         whlog(s, "step 1 first port reset (5 s timeout, 10 ms recovery)");
         u->faddr = 0; ep_reset(u); core_usb_int(s, 2); u->wh_resets++; u->wh_setups++;
+        if (u->wh_inherit) u->wh_bus_reset_seen = 1;
         u->wh_deadline = now + us(s, 10000);
         u->wh_step = 2;
         return;
     case 2:   /* First Device Descriptor Request: 64 bytes at address 0 */
-        if (!u->wh_wait_ctl) { wh_start_ctl(s, get_dev64, "GET_DESCRIPTOR device (first 64)"); return; }
+        if (!u->wh_wait_ctl) {
+            if (u->wh_inherit && u->wh_bus_reset_seen && u->wh_cppi_after_reset < 8) {
+                whlog(s, "inherit: CPPI re-arm after bus reset %u < 8 -> Code 43", u->wh_cppi_after_reset);
+                wh_fail(s, "no CPPI re-arm after bus reset");
+                return;
+            }
+            wh_start_ctl(s, get_dev64, "GET_DESCRIPTOR device (first 64)"); return;
+        }
         if (!wh_ctl_done(s)) return;
         if (!u->wh_ok || u->ctl_len < 8) { wh_fail(s, "device descriptor request failed"); return; }
         u->wh_step = 3; u->wh_deadline = now;
@@ -1423,8 +1432,9 @@ void usb_report(c6x_sys *s, FILE *f)
         fprintf(f, "USB Windows-host model: on, step %d (%s), resets %u, retries %u, fails %u, verdict '%s'\n",
                 u->wh_step, u->wh_step_name, u->wh_resets, u->wh_retries, u->wh_fails, u->wh_verdict);
         if (u->wh_inherit)
-            fprintf(f, "  inherit: boundary=%d stale=%d CTRLR=%u CPPI=%u gaps=%u\n",
-                    u->wh_jumpclose_seen, u->wh_stale, u->wh_ctrlr_resets, u->wh_cppi_en, u->reattach_gaps_seen);
+            fprintf(f, "  inherit: boundary=%d stale=%d CTRLR=%u CPPI=%u gaps=%u, after-reset CPPI=%u\n",
+                    u->wh_jumpclose_seen, u->wh_stale, u->wh_ctrlr_resets, u->wh_cppi_en,
+                    u->reattach_gaps_seen, u->wh_cppi_after_reset);
         fprintf(f, "  log: winhost.txt (model of published Windows 7 hub enumeration, not usbhub.sys)\n");
     }
     if (u->suspend_model)
