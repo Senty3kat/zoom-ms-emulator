@@ -7,6 +7,8 @@
      -in MS:PIN:LVL      set input PIN to LVL at MS
      -turn MS:PA:PB:N    quadrature encoder on pins PA/PB, N steps (sign = direction)
      -snap MS:FILE.png   LCD snapshot at MS
+     -fb FILE            final VRAM frame (1024 B, 8 pages x 128 columns)
+     -fb MS:FILE         VRAM frame at MS (several timed dumps allowed)
      -lcd FILE.png       final LCD snapshot (default lcd.png)
      -sine HZ AMP        input signal (main input: AXR5, first slot)
      -sine2 HZ AMP       second input (any other RX serializer: AXR4 = the MS-70CDR's R jack ADC)
@@ -249,7 +251,18 @@ static void mmio_hist(void)
 
 static struct { uint64_t at; char file[256]; } snaps[64];
 static int nsnaps;
+static struct { uint64_t at; char file[256]; } fbs[64];
+static int nfbs;
 static uint64_t g_total;
+
+/* dump the 1024-byte VRAM frame (8 pages x 128 columns, bit 0 = top pixel) */
+static void sys_fb_dump(c6x_sys *s, const char *path)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    for (int p = 0; p < 8; p++) fwrite(s->lcd_vram[p] + 4, 1, 128, f);
+    fclose(f);
+}
 
 /* -wav: a PCM WAV (16 or 24 bit, first channel) as the main input, looped; replaces -sine */
 static int load_input_wav(c6x_sys *s, const char *path)
@@ -682,6 +695,9 @@ int main(int argc, char **argv)
         } else if (!strcmp(a, "-snap") && i + 1 < argc && nsnaps < 64) {
             double t; char f[256];
             if (sscanf(argv[++i], "%lf:%255s", &t, f) == 2) { snaps[nsnaps].at = MS(t); strcpy(snaps[nsnaps].file, f); nsnaps++; }
+        } else if (!strcmp(a, "-fb") && i + 1 < argc && strchr(argv[i + 1], ':') && nfbs < 64) {
+            double t; char f[256];
+            if (sscanf(argv[++i], "%lf:%255s", &t, f) == 2) { fbs[nfbs].at = MS(t); strcpy(fbs[nfbs].file, f); nfbs++; }
         } else if (!strcmp(a, "-dump")) i += 2;
         else if (!strcmp(a, "-fb") || !strcmp(a, "-mhz") || !strcmp(a, "-saveflash")) i += 1;
          else if (a[0] == '-') {
@@ -800,6 +816,8 @@ int main(int argc, char **argv)
         if (s->cpu.trace && cpu_now(&s->cpu) >= trace_from + trace_len) { s->cpu.trace = 0; fclose(s->cpu.tracef); s->cpu.tracef = NULL; trace_from = ~0ULL; }
         for (int k = 0; k < nsnaps; k++)
             if (snaps[k].at && cpu_now(&s->cpu) >= snaps[k].at) { sys_lcd_dump_png(s, snaps[k].file, 3); snaps[k].at = 0; }
+        for (int k = 0; k < nfbs; k++)
+            if (fbs[k].at && cpu_now(&s->cpu) >= fbs[k].at) { sys_fb_dump(s, fbs[k].file); fbs[k].at = 0; }
         if (!win_c0 && cpu_now(&s->cpu) >= MS(3000)) {
             win_c0 = cpu_now(&s->cpu); win_i0 = s->idle_cycles;
             if (g_audioload) { g_audio_t0 = win_c0; g_audio_idle0 = s->idle_cycles; }
@@ -927,10 +945,8 @@ int main(int argc, char **argv)
     sys_lcd_dump_png(s, lcd, 3);
     sys_write_wav(s, wav);
     for (int i = 2; i < argc; i++) {
-        if (!strcmp(argv[i], "-fb") && i + 1 < argc) {   /* 1024 B, 8 pages x 128 columns, bit 0 = top pixel */
-            FILE *f = fopen(argv[i + 1], "wb");
-            if (f) { for (int p = 0; p < 8; p++) fwrite(s->lcd_vram[p] + 4, 1, 128, f); fclose(f); }
-        }
+        if (!strcmp(argv[i], "-fb") && i + 1 < argc && !strchr(argv[i + 1], ':'))
+            sys_fb_dump(s, argv[i + 1]);   /* final frame, 1024 B; MS:FILE is written during the run */
     }
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "-dump") && i + 2 < argc) {
