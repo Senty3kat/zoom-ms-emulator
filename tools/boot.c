@@ -16,6 +16,9 @@
      -gpio BANKPAIR HEX  override input register value of a bank pair
      -t CYC [-tl N]      instruction trace from cycle CYC (trace.txt)
      -usb                attach a USB host: enumerates the pedal (usb.txt), MIDI log midi.txt
+     -winhost            optional: Windows-style host enumeration sequence with retry policy (winhost.txt);
+                         implies -usb; default host script unchanged
+     -winhostfail STEP   diagnostic: force failure at a Windows enumeration step (see winhost.txt)
      -usbwav FILE        capture UAC isochronous IN to WAV (implies -usb)
      -usbphy             log USB PHY writes and CFGCHIP2/PSC1 readbacks to usbphy_log.txt
      -readback           print final CFGCHIP2/PSC1/DEVCTL readbacks (use with -usbphy)
@@ -474,6 +477,17 @@ int main(int argc, char **argv)
             s->asp.gen_amp = atof(argv[++i]);
         } else if (!strcmp(a, "-usb")) {
             usb_init(s);
+        } else if (!strcmp(a, "-winhost")) {
+            if (!s->usb.enabled) usb_init(s);
+            s->usb.winhost = 1;
+            s->usb.wh_step = 0;
+            s->usb.wh_deadline = 0;
+            s->usb.winlog = fopen("winhost.txt", "w");
+            if (!s->usb.winlog) { perror("winhost.txt"); return 1; }
+        } else if (!strcmp(a, "-winhostfail") && i + 1 < argc) {
+            if (!s->usb.enabled) usb_init(s);
+            if (!s->usb.winhost) { s->usb.winhost = 1; s->usb.winlog = fopen("winhost.txt", "w"); }
+            s->usb.wh_fail_step = (int)strtol(argv[++i], NULL, 0);
         } else if (!strcmp(a, "-usbwav") && i + 1 < argc) {
             if (!s->usb.enabled) usb_init(s);
             if (usb_iso_wav_open(s, argv[++i])) { fprintf(stderr, "cannot open %s for UAC WAV\n", argv[i]); return 1; }
@@ -965,6 +979,7 @@ int main(int argc, char **argv)
                 sys_readback32(s, 0x01E00460u));
     }
     usb_iso_wav_close(s);
+    if (s->usb.winlog) { fclose(s->usb.winlog); s->usb.winlog = NULL; }
     if (g_mmiohist) mmio_hist();
     if (g_prof_from) printf("profile window: %.3f..%.3f s (%llu samples)\n",
                             g_prof_sec0, g_prof_sec1, (unsigned long long)g_prof_samples);

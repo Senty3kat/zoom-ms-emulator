@@ -105,6 +105,20 @@ typedef struct c6x_usb {
     uint64_t ctl_deadline;
     int addr, configured;
     int ep_out, ep_in, mps_out, mps_in;
+    /* optional Windows-like enumeration model (-winhost) */
+    int winhost;                  /* 0 = built-in scripted host (default), 1 = Windows-style */
+    FILE *winlog;                 /* winhost.txt */
+    int wh_step;                  /* current Windows enumeration step */
+    int wh_retry;                 /* retry counter 0..3 */
+    int wh_reset_phase;           /* first (0) or second (1) port reset */
+    uint64_t wh_deadline;         /* cycle for the current timeout */
+    uint64_t wh_start;            /* cycle of attach/debounce start */
+    uint32_t wh_retries, wh_resets, wh_setups, wh_fails;
+    char wh_verdict[96];          /* e.g. "Code 43: device descriptor request failed" */
+    char wh_step_name[48];        /* last step label for the log */
+    int wh_wait_ctl;              /* current step is waiting on host_ctl_step */
+    int wh_ok;                    /* result of the finished control transfer */
+    int wh_fail_step;             /* diagnostic: force failure at this Windows step */
     /* UAC1 isochronous IN capture */
     int iso_ep, iso_mps, iso_interval, iso_alt, iso_enabled;
     uint64_t iso_at;

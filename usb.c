@@ -708,6 +708,179 @@ static int host_ctl_step(c6x_sys *s, int *ok)
     }
 }
 
+/* Optional Windows-like host enumeration (-winhost). This is a model of the
+   request sequence and retry policy published by Microsoft for the Windows 7
+   hub driver, not the proprietary usbhub.sys/usbport.sys stack. The default
+   built-in scripted host below is unchanged. */
+static void whlog(c6x_sys *s, const char *fmt, ...)
+{
+    c6x_usb *u = &s->usb;
+    if (!u->winlog) return;
+    va_list ap; va_start(ap, fmt);
+    fprintf(u->winlog, "%9.3f ms ", (double)cpu_now(&s->cpu) * 1000.0 / (double)s->cpu_hz);
+    vfprintf(u->winlog, fmt, ap);
+    fputc('\n', u->winlog);
+    va_end(ap);
+}
+
+static void wh_fail(c6x_sys *s, const char *why)
+{
+    c6x_usb *u = &s->usb;
+    u->wh_fails++;
+    whlog(s, "FAIL step %d %s: %s (retry %u)", u->wh_step, u->wh_step_name, why, u->wh_retry);
+    if (++u->wh_retry > 3) {
+        snprintf(u->wh_verdict, sizeof u->wh_verdict, "Code 43: %s", why);
+        whlog(s, "%s", u->wh_verdict);
+        u->state = H_RUN;   /* Windows reports Unknown Device; no further SETUP */
+        u->wh_wait_ctl = 0;
+    } else {
+        whlog(s, "retry %u: back to First Port Reset after 500 ms", u->wh_retry);
+        u->wh_step = 1;
+        u->wh_deadline = cpu_now(&s->cpu) + us(s, 500000);
+        u->wh_wait_ctl = 0;
+    }
+}
+
+static void wh_start_ctl(c6x_sys *s, const uint8_t req[8], const char *name)
+{
+    c6x_usb *u = &s->usb;
+    strncpy(u->wh_step_name, name, sizeof u->wh_step_name - 1);
+    whlog(s, "step %d %s: SETUP", u->wh_step, name);
+    host_setup(s, req);
+    u->wh_wait_ctl = 1;
+}
+
+/* returns 1 when the current step is complete */
+static int wh_ctl_done(c6x_sys *s)
+{
+    c6x_usb *u = &s->usb;
+    int ok = 0;
+    if (!u->wh_wait_ctl) return 1;
+    if (u->ctl_phase == CT_IDLE) return 0;   /* not started yet */
+    if (!host_ctl_step(s, &ok)) return 0;
+    u->wh_wait_ctl = 0;
+    u->wh_ok = ok;
+    whlog(s, "  %s %s (%d bytes)", u->wh_step_name, ok ? "ok" : "failed/timeout", u->ctl_len);
+    return 1;
+}
+
+static void winhost_enum(c6x_sys *s)
+{
+    c6x_usb *u = &s->usb;
+    uint64_t now = cpu_now(&s->cpu);
+    static const uint8_t get_dev64[8] = { 0x80, 6, 0, 1, 0, 0, 64, 0 };
+    static const uint8_t set_addr[8]  = { 0x00, 5, 7, 0, 0, 0, 0, 0 };
+    static const uint8_t get_dev18[8] = { 0x80, 6, 0, 1, 0, 0, 18, 0 };
+    static const uint8_t get_cfg255[8]= { 0x80, 6, 0, 2, 0, 0, 255, 0 };
+    static const uint8_t set_cfg[8]   = { 0x00, 9, 1, 0, 0, 0, 0, 0 };
+    uint8_t req[8];
+
+    if (u->state == H_RUN) return;
+    if (now < u->wh_deadline) return;
+    if (u->wh_fail_step && u->wh_step == u->wh_fail_step && !u->wh_wait_ctl) {
+        whlog(s, "step %d forced failure (diagnostic -winhostfail)", u->wh_step);
+        wh_fail(s, "forced failure (diagnostic)");
+        return;
+    }
+
+    switch (u->wh_step) {
+    case 0:   /* port debounce: >=100 ms of stable connect before the first reset */
+        strncpy(u->wh_step_name, "port debounce", sizeof u->wh_step_name - 1);
+        whlog(s, "step 0 port debounce: 100 ms stable connect");
+        u->wh_deadline = now + us(s, 100000);
+        u->wh_step = 1;
+        return;
+    case 1:   /* First Port Reset + 10 ms reset recovery */
+        strncpy(u->wh_step_name, "first port reset", sizeof u->wh_step_name - 1);
+        whlog(s, "step 1 first port reset (5 s timeout, 10 ms recovery)");
+        u->faddr = 0; ep_reset(u); core_usb_int(s, 2); u->wh_resets++; u->wh_setups++;
+        u->wh_deadline = now + us(s, 10000);
+        u->wh_step = 2;
+        return;
+    case 2:   /* First Device Descriptor Request: 64 bytes at address 0 */
+        if (!u->wh_wait_ctl) { wh_start_ctl(s, get_dev64, "GET_DESCRIPTOR device (first 64)"); return; }
+        if (!wh_ctl_done(s)) return;
+        if (!u->wh_ok || u->ctl_len < 8) { wh_fail(s, "device descriptor request failed"); return; }
+        u->wh_step = 3; u->wh_deadline = now;
+        return;
+    case 3:   /* Second Port Reset; 100 ms after a retry */
+        strncpy(u->wh_step_name, "second port reset", sizeof u->wh_step_name - 1);
+        whlog(s, "step 3 second port reset (5 s timeout, %d ms recovery)", u->wh_retry ? 100 : 10);
+        u->faddr = 0; ep_reset(u); core_usb_int(s, 2); u->wh_resets++;
+        u->wh_deadline = now + us(s, u->wh_retry ? 100000 : 10000);
+        u->wh_step = 4;
+        return;
+    case 4:   /* SET_ADDRESS + 10 ms stabilization */
+        if (!u->wh_wait_ctl) { wh_start_ctl(s, set_addr, "SET_ADDRESS"); return; }
+        if (!wh_ctl_done(s)) return;
+        if (!u->wh_ok) { wh_fail(s, "SET_ADDRESS failed"); return; }
+        u->addr = 7; u->faddr = 7;
+        whlog(s, "  address %02X", u->faddr);
+        u->wh_deadline = now + us(s, 10000);
+        u->wh_step = 5;
+        return;
+    case 5:   /* Second Device Descriptor Request: full 18 bytes + validation */
+        if (!u->wh_wait_ctl) { wh_start_ctl(s, get_dev18, "GET_DESCRIPTOR device"); return; }
+        if (!wh_ctl_done(s)) return;
+        if (!u->wh_ok || u->ctl_len < 18 || u->ctl_buf[0] < 18 || u->ctl_buf[1] != 1) {
+            wh_fail(s, "device descriptor malformed or request failed"); return;
+        }
+        memcpy(u->devdesc, u->ctl_buf, 18);
+        whlog(s, "  device VID %04X PID %04X bMaxPacket0 %d",
+              u->devdesc[8] | (u->devdesc[9] << 8), u->devdesc[10] | (u->devdesc[11] << 8), u->devdesc[7]);
+        u->wh_step = 6; u->wh_deadline = now;
+        return;
+    case 6:   /* Configuration Descriptor Request: 255 bytes, validate wTotalLength */
+        if (!u->wh_wait_ctl) { wh_start_ctl(s, get_cfg255, "GET_DESCRIPTOR config"); return; }
+        if (!wh_ctl_done(s)) return;
+        if (!u->wh_ok || u->ctl_len < 9 || u->ctl_buf[1] != 2) {
+            wh_fail(s, "configuration descriptor request failed or malformed"); return;
+        }
+        {
+            int total = u->ctl_buf[2] | (u->ctl_buf[3] << 8);
+            if (total > (int)sizeof u->cfgdesc) total = (int)sizeof u->cfgdesc;
+            if (total > u->ctl_len) {
+                whlog(s, "  short config: returned %d, wTotalLength %d; retry once", u->ctl_len, total);
+                u->wh_step = 6; u->wh_wait_ctl = 0; u->ctl_phase = CT_IDLE;
+                u->wh_deadline = now + us(s, 1000);
+                return;
+            }
+            memcpy(u->cfgdesc, u->ctl_buf, (size_t)total); u->cfglen = total;
+        }
+        u->wh_step = 7; u->wh_deadline = now;
+        return;
+    case 7:   /* MS OS descriptor query (vendor request; STALL is non-fatal) */
+        req[0] = 0xC0; req[1] = 0xEE; req[2] = 0; req[3] = 0;
+        req[4] = 1;    req[5] = 0; req[6] = 0xFF; req[7] = 0;
+        if (!u->wh_wait_ctl) { wh_start_ctl(s, req, "MS OS descriptor query"); return; }
+        if (!wh_ctl_done(s)) return;
+        whlog(s, "  MS OS descriptor %s (ignored by this model)", u->wh_ok ? "present" : "absent/STALL");
+        u->wh_step = 8; u->wh_deadline = now;
+        return;
+    case 8:   /* Language ID + Product ID string queries (non-fatal) */
+        req[0] = 0x80; req[1] = 6; req[2] = 0; req[3] = 3;
+        req[4] = 0;    req[5] = 0; req[6] = 0xFF; req[7] = 0;
+        if (!u->wh_wait_ctl) { wh_start_ctl(s, req, "string descriptors"); return; }
+        if (!wh_ctl_done(s)) return;
+        whlog(s, "  string descriptors %s (non-fatal)", u->wh_ok ? "ok" : "absent/STALL");
+        u->wh_step = 9; u->wh_deadline = now;
+        return;
+    case 9:   /* SET_CONFIGURATION and report to PnP */
+        if (!u->wh_wait_ctl) { wh_start_ctl(s, set_cfg, "SET_CONFIGURATION"); return; }
+        if (!wh_ctl_done(s)) return;
+        if (!u->wh_ok) { wh_fail(s, "SET_CONFIGURATION failed"); return; }
+        u->configured = 1; u->state = H_RUN;
+        snprintf(u->wh_verdict, sizeof u->wh_verdict, "enumerated, VID %04X PID %04X",
+                 u->devdesc[8] | (u->devdesc[9] << 8), u->devdesc[10] | (u->devdesc[11] << 8));
+        whlog(s, "%s", u->wh_verdict);
+        fprintf(stderr, "WINHOST: %s (resets %u, retries %u)\n", u->wh_verdict, u->wh_resets, u->wh_retries);
+        u->wh_deadline = now + us(s, 10000);
+        return;
+    default:
+        u->state = H_RUN; return;
+    }
+}
+
 /* enumeration script; returns 1 when there is nothing more to do */
 static void host_enum(c6x_sys *s)
 {
@@ -1069,7 +1242,7 @@ void usb_sync(c6x_sys *s)
         if (now >= u->connect_at) { u->state = H_ENUM; u->next_sof = now; }
         break;
     case H_ENUM:
-        host_enum(s);
+        if (u->winhost) winhost_enum(s); else host_enum(s);
         break;
     case H_RUN:
         if (u->iso_enabled && u->iso_ep && u->iso_at && now >= u->iso_at) {
@@ -1212,6 +1385,11 @@ void usb_report(c6x_sys *s, FILE *f)
                 u->path_stage, usb_effective_vbus(u), u->path_bus_resets, u->path_setups, u->configured, u->faddr);
     if (u->inherit_enum)
         fprintf(f, "USB inherit-enum model: on, address %02X, SETUP requests 0\n", u->inherit_addr);
+    if (u->winhost) {
+        fprintf(f, "USB Windows-host model: on, step %d (%s), resets %u, retries %u, fails %u, verdict '%s'\n",
+                u->wh_step, u->wh_step_name, u->wh_resets, u->wh_retries, u->wh_fails, u->wh_verdict);
+        fprintf(f, "  log: winhost.txt (model of published Windows 7 hub enumeration, not usbhub.sys)\n");
+    }
     if (u->suspend_model)
         fprintf(f, "USB suspend model: on, active=%d, pulses=%u, last %llu ms\n",
                 u->suspend_active, u->resume_pulses, (unsigned long long)u->resume_last_ms);
