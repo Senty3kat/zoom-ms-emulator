@@ -352,6 +352,13 @@ void cache_dma_write(c6x_cache *k, uint32_t a, uint32_t n)
 
 void cache_report(c6x_cache *k, FILE *f)
 {
+    /* Only tRCD/CL/tRP are converted to stall cycles. tRC/tRAS/tRFC/tWR/tRRD,
+       refresh placement, row-buffer locality, bank conflicts and mirror affects
+       are NOT part of the stall model; HW gains from changing them cannot be
+       read from this counter (DU5 5.92 456/152 vs 432/144 is one such case). */
+    fprintf(f, "CACHE stall model: uses CL%d tRCD%d tRP%d and CPU/EMIF clock ratio only; "
+            "tRC/tRAS/tRFC/tWR/tRRD/refresh/bank/mirror are not modeled\n",
+            k->t_cl, k->t_rcd, k->t_rp);
     fprintf(f, "CACHE: L1P %llu/%llu miss, L1D %llu/%llu miss, L2 %llu/%llu miss, %llu writebacks, MMIO reads %llu, stall %llu cycles\n",
             (unsigned long long)k->n_l1p_miss, (unsigned long long)k->n_l1p,
             (unsigned long long)k->n_l1d_miss, (unsigned long long)k->n_l1d,

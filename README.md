@@ -63,6 +63,8 @@ build/c6xboot.exe run/cfw/129_main_OS.bin -s 6 -q -sysex 5000:F07E000601F7
 чтения MMIO; `-ww LO HI ТАКТ` — записи в RAM с PC (`ww.txt`); `-textwatch СТРОКА [LO:HI]` — ловит появление ASCII-строки в записях RAM (`textwatch.txt`, по умолчанию выключен); `-dump АДРЕС ДЛИНА`.
 Склейка нескольких PNG: `tools/montage.py`.
 
+**Важно:** метрика `CACHE ... stall` учитывает только `CL/tRCD/tRP` и отношение CPU/EMIF. `tRC/tRAS/tRFC/tWR/tRRD`, refresh, bank conflict, row-buffer locality и mirror-эффекты в неё не входят. Поэтому по ней нельзя предсказать hardware-выигрыш от смены SDRAM-таймингов (DU5 5.92: 456/152-final против 432/144-final работает на железе, но эмулятор даёт stall 499813794 против 506093606, всего около 1,2%).
+
 ### Диагностические ключи
 
 Ключи можно давать сразу несколько. Пример полного прогона:
@@ -423,6 +425,8 @@ IRQ residue without `DINT`, boot-ROM residue; `-no-hwclose` disables it), `-romr
 A4/B4/A6/B6/B3 on packet entry, `probe.txt`, and stop at that address); `-b ADDR` (stop); `-m` (MMIO write
 log); `-w LO HI` (MMIO reads); `-ww LO HI CYCLE` (RAM writes with PC, `ww.txt`); `-textwatch STR [LO:HI]` (ASCII pattern in RAM writes, `textwatch.txt`, off by default);
 `-dump ADDR LEN`. To join several PNGs: `tools/montage.py`.
+
+**Important:** the `CACHE ... stall` counter uses only `CL/tRCD/tRP` and the CPU/EMIF clock ratio. `tRC/tRAS/tRFC/tWR/tRRD`, refresh, bank conflicts, row-buffer locality and mirror effects are not included. It therefore cannot predict a hardware gain from changing SDRAM timings (DU5 5.92: 456/152-final vs 432/144-final works on the pedal, while the emulator reports 499813794 vs 506093606 stall cycles, about 1.2%).
 
 ### Diagnostic options
 
