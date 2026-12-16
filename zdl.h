@@ -20,6 +20,8 @@ typedef struct {
 uint32_t zdl_map(const zdl_info *z, uint32_t vaddr);
 int zdl_load(c6x_mem *m, const uint8_t *d, uint32_t len, uint32_t text_base, uint32_t const_base,
              uint32_t undef_stub, zdl_info *z);
+/* human-readable reason for the last zdl_load() failure */
+const char *zdl_load_err(void);
 const zdl_sym *zdl_find(const zdl_info *z, const char *name);
 /* audio function: Fx_* without _init/_onf/_edit suffix */
 const zdl_sym *zdl_audio_func(const zdl_info *z);

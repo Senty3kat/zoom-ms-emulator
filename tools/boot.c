@@ -340,7 +340,7 @@ static void install_zdl(c6x_sys *s)
     /* First pass at a scratch base just learns the audio-function offset. */
     zdl_info probe;
     if (zdl_load(&s->mem, buf, (uint32_t)len, 0xC0640000u, 0xC05D0000u, 0xC0011000u, &probe)) {
-        fprintf(stderr, "-zdl: zdl_load probe failed\n"); free(buf); return;
+        fprintf(stderr, "-zdl: zdl_load probe failed: %s\n", zdl_load_err()); free(buf); return;
     }
     const zdl_sym *fn0 = zdl_audio_func(&probe);
     if (!fn0) { fprintf(stderr, "-zdl: no audio function\n"); free(buf); return; }
@@ -352,7 +352,7 @@ static void install_zdl(c6x_sys *s)
        pool image. Keep 0xC00EE930[slot] and the OS descriptor unchanged. */
     zdl_info z;
     int r = zdl_load(&s->mem, buf, (uint32_t)len, base, cst, 0xC0011000u, &z);
-    if (r) { fprintf(stderr, "-zdl: zdl_load final failed %d\n", r); free(buf); return; }
+    if (r) { fprintf(stderr, "-zdl: zdl_load final failed %d: %s\n", r, zdl_load_err()); free(buf); return; }
     /* Our code was just written into a region the default stale-I model arms.
        Invalidate it the same way the real boot ROM does after a code copy. */
     mem_stale_clear(&s->mem);
